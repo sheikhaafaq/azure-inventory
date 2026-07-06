@@ -1,0 +1,114 @@
+#!/bin/bash
+# ═══════════════════════════════════════════════════════════════════
+# azure-inventory — Main entry point
+# Usage: ./bin/azure-inventory [--modules compute,networking] [--skip-metrics]
+# ═══════════════════════════════════════════════════════════════════
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# ─── Source libraries and modules ─────────────────────────────────
+source "$SCRIPT_DIR/lib/common.sh"
+source "$SCRIPT_DIR/modules/compute.sh"
+source "$SCRIPT_DIR/modules/storage.sh"
+source "$SCRIPT_DIR/modules/networking.sh"
+source "$SCRIPT_DIR/modules/databases.sh"
+source "$SCRIPT_DIR/modules/appservices.sh"
+source "$SCRIPT_DIR/modules/integration.sh"
+source "$SCRIPT_DIR/modules/security.sh"
+
+# ─── Parse arguments ──────────────────────────────────────────────
+SKIP_METRICS=false
+MODULES_FILTER=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --skip-metrics) SKIP_METRICS=true; shift ;;
+    --modules) MODULES_FILTER="$2"; shift 2 ;;
+    --help|-h)
+      echo "Usage: azure-inventory [OPTIONS]"
+      echo ""
+      echo "Options:"
+      echo "  --modules <list>   Comma-separated modules to run (default: all)"
+      echo "                     Available: compute,storage,networking,databases,"
+      echo "                               appservices,integration,security"
+      echo "  --skip-metrics     Skip utilization metrics collection (faster)"
+      echo "  --help, -h         Show this help"
+      echo ""
+      echo "Examples:"
+      echo "  azure-inventory                          # Run everything"
+      echo "  azure-inventory --modules compute,networking"
+      echo "  azure-inventory --skip-metrics           # Config only, no metrics"
+      exit 0
+      ;;
+    *) echo "Unknown option: $1"; exit 1 ;;
+  esac
+done
+
+# ─── Prerequisites ────────────────────────────────────────────────
+check_prerequisites
+
+# ─── Setup ────────────────────────────────────────────────────────
+SUB_NAME=$(az account show --query name -o tsv 2>/dev/null || echo "unknown")
+SUB_ID=$(az account show --query id -o tsv 2>/dev/null || echo "unknown")
+
+if [ "$SUB_ID" = "unknown" ]; then
+  echo "✗ Cannot determine subscription. Exiting."
+  exit 1
+fi
+
+export OUTPUT_DIR="./azure-export-$(date +%Y%m%d)-${SUB_ID:0:8}"
+export LOG_FILE="$OUTPUT_DIR/export.log"
+export SUB_ID
+
+mkdir -p "$OUTPUT_DIR/metrics"
+echo "# Azure Inventory Export Log - $(date)" > "$LOG_FILE"
+
+echo "═══════════════════════════════════════════════════"
+echo " AZURE INVENTORY EXPORT"
+echo " Subscription: $SUB_NAME"
+echo " ID: $SUB_ID"
+echo " Date: $(date)"
+echo " Output: $OUTPUT_DIR/"
+echo " Metrics: $([ "$SKIP_METRICS" = true ] && echo "SKIPPED" || echo "up to 90 days")"
+echo "═══════════════════════════════════════════════════"
+
+# ─── Time ranges (for metrics) ────────────────────────────────────
+setup_time_ranges
+
+# ─── Helper: should module run? ───────────────────────────────────
+should_run() {
+  [ -z "$MODULES_FILTER" ] && return 0
+  echo ",$MODULES_FILTER," | grep -q ",$1,"
+}
+
+# ─── Run: Resource List ───────────────────────────────────────────
+echo ""
+log_section "1/15" "Full resource list..."
+run_az "$OUTPUT_DIR/01-all-resources.json" "az resource list -o json"
+RESOURCE_COUNT=$(python3 -c "import json;print(len(json.load(open('$OUTPUT_DIR/01-all-resources.json'))))" 2>/dev/null || echo "?")
+echo "  → $RESOURCE_COUNT resources found"
+
+# ─── Run: Modules (inventory) ─────────────────────────────────────
+should_run "compute"     && collect_compute
+should_run "storage"     && collect_storage
+should_run "networking"  && collect_networking
+should_run "databases"   && collect_databases
+should_run "appservices" && collect_appservices
+should_run "integration" && collect_integration
+should_run "security"    && { collect_security; collect_cost; collect_resource_graph; }
+
+# ─── Run: Metrics ─────────────────────────────────────────────────
+if [ "$SKIP_METRICS" = false ]; then
+  echo ""
+  log_section "5/15" "Utilization Metrics (all services, up to 90 days)..."
+  should_run "compute"     && collect_compute_metrics
+  should_run "storage"     && collect_storage_metrics
+  should_run "networking"  && collect_networking_metrics
+  should_run "databases"   && collect_database_metrics
+  should_run "appservices" && collect_appservices_metrics
+  should_run "integration" && collect_integration_metrics
+  echo "  → All metrics exported"
+fi
+
+# ─── Summary ──────────────────────────────────────────────────────
+print_summary
