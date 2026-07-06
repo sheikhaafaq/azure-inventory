@@ -42,6 +42,18 @@ collect_networking() {
   run_az "$OUTPUT_DIR/06-network-watcher.json" "az network watcher list -o json"
 
   echo "  → Networking exported"
+
+  # ─── Dependency Mapping ─────────────────────────────────────────
+  echo "  Mapping dependencies..."
+
+  # All NICs (shows VM → Subnet → NSG → IP relationships)
+  run_az "$OUTPUT_DIR/06-network-interfaces.json" "az network nic list -o json"
+
+  # Resource Graph: VM → NIC → Subnet → VNet mapping
+  run_az "$OUTPUT_DIR/06-vm-network-map.json" \
+    "az graph query -q 'Resources | where type == \"microsoft.network/networkinterfaces\" | extend vm = properties.virtualMachine.id, subnet = properties.ipConfigurations[0].properties.subnet.id, privateIP = properties.ipConfigurations[0].properties.privateIPAddress, nsg = properties.networkSecurityGroup.id | project name, vm, subnet, privateIP, nsg, resourceGroup' --first 1000 -o json"
+
+  echo "  → Dependencies mapped"
 }
 
 collect_networking_metrics() {

@@ -1,0 +1,57 @@
+#!/bin/bash
+# ═══════════════════════════════════════════════════════════════════
+# azure-inventory-all — Run inventory across ALL subscriptions
+# Usage: ./bin/azure-inventory-all [same flags as azure-inventory]
+# ═══════════════════════════════════════════════════════════════════
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FLAGS="$@"
+
+echo "═══════════════════════════════════════════════════"
+echo " AZURE INVENTORY — ALL SUBSCRIPTIONS"
+echo " Date: $(date)"
+echo "═══════════════════════════════════════════════════"
+echo ""
+
+# Get all enabled subscriptions
+SUBS=$(az account list --query "[?state=='Enabled'].{id:id, name:name}" -o tsv 2>/dev/null)
+
+if [ -z "$SUBS" ]; then
+  echo "✗ No enabled subscriptions found. Run: az login"
+  exit 1
+fi
+
+SUB_COUNT=$(echo "$SUBS" | wc -l | tr -d ' ')
+echo "Found $SUB_COUNT enabled subscription(s):"
+echo ""
+az account list --query "[?state=='Enabled'].{Name:name, ID:id}" -o table
+echo ""
+
+CURRENT=0
+FAILED=0
+
+echo "$SUBS" | while IFS=$'\t' read -r SUB_ID SUB_NAME; do
+  [ -z "$SUB_ID" ] && continue
+  CURRENT=$((CURRENT + 1))
+  echo ""
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo "  [$CURRENT/$SUB_COUNT] $SUB_NAME"
+  echo "  ID: $SUB_ID"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+  az account set --subscription "$SUB_ID" 2>/dev/null
+  if [ $? -ne 0 ]; then
+    echo "  ✗ Failed to switch to subscription. Skipping."
+    FAILED=$((FAILED + 1))
+    continue
+  fi
+
+  "$SCRIPT_DIR/azure-inventory" $FLAGS
+done
+
+echo ""
+echo "═══════════════════════════════════════════════════"
+echo " ALL SUBSCRIPTIONS COMPLETE"
+echo " Total: $SUB_COUNT | Failed: $FAILED"
+echo " Output directories: ./azure-export-*/"
+echo "═══════════════════════════════════════════════════"

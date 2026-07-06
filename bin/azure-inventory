@@ -15,6 +15,7 @@ source "$SCRIPT_DIR/modules/databases.sh"
 source "$SCRIPT_DIR/modules/appservices.sh"
 source "$SCRIPT_DIR/modules/integration.sh"
 source "$SCRIPT_DIR/modules/security.sh"
+source "$SCRIPT_DIR/modules/insights.sh"
 
 # ─── Parse arguments ──────────────────────────────────────────────
 SKIP_METRICS=false
@@ -30,7 +31,7 @@ while [[ $# -gt 0 ]]; do
       echo "Options:"
       echo "  --modules <list>   Comma-separated modules to run (default: all)"
       echo "                     Available: compute,storage,networking,databases,"
-      echo "                               appservices,integration,security"
+      echo "                               appservices,integration,security,insights"
       echo "  --skip-metrics     Skip utilization metrics collection (faster)"
       echo "  --help, -h         Show this help"
       echo ""
@@ -96,6 +97,7 @@ should_run "databases"   && collect_databases
 should_run "appservices" && collect_appservices
 should_run "integration" && collect_integration
 should_run "security"    && { collect_security; collect_cost; collect_resource_graph; }
+should_run "insights"    && collect_insights
 
 # ─── Run: Metrics ─────────────────────────────────────────────────
 if [ "$SKIP_METRICS" = false ]; then
@@ -107,6 +109,7 @@ if [ "$SKIP_METRICS" = false ]; then
   should_run "databases"   && collect_database_metrics
   should_run "appservices" && collect_appservices_metrics
   should_run "integration" && collect_integration_metrics
+  should_run "insights"    && collect_insights_metrics
   echo "  → All metrics exported"
 fi
 
